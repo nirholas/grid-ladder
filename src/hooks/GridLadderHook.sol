@@ -172,7 +172,9 @@ contract GridLadderHook is ForgeCurveHook {
      */
     function quote(bool zeroForOne, bool exactInput, uint256 specifiedAmount) public view returns (uint256) {
         (uint256 reserve0, uint256 reserve1) = reserves();
-        if (reserve0 == 0 || reserve1 == 0) revert NoLiquidity();
+        // One empty side stops only the trades that would take from it: a pool that has sold all its currency0 still
+        // bids for more, and the walks below refuse whatever the reserves cannot pay.
+        if (reserve0 == 0 && reserve1 == 0) revert NoLiquidity();
 
         // Selling currency0 fills against the bid; buying it fills against the ask.
         return zeroForOne
@@ -186,6 +188,7 @@ contract GridLadderHook is ForgeCurveHook {
         pure
         returns (uint256)
     {
+        if (!exactInput && specified > reserve1) revert InsufficientReserves();
         uint256 r0 = reserve0;
         uint256 remaining = specified;
         uint256 accumulated;

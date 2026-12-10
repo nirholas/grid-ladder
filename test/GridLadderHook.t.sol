@@ -349,6 +349,84 @@ contract GridLadderHookTest is ForgeTest {
         assertEq(hook.totalSupply(), hook.balanceOf(address(this)) + 1_000);
     }
 
+    function test_aLaterDepositPaysAtLeastItsProRataShareOfBothReserves() public {
+        // Rounding a deposit down hands the depositor a fraction of a unit per side from everyone already in. Tiny
+        // per deposit, but the direction is wrong, so the amounts taken are rounded up instead.
+        (uint256 r0, uint256 r1) = hook.reserves();
+        uint256 supply = hook.totalSupply();
+        uint256 before0 = IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 before1 = IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+        uint256 sharesBefore = hook.balanceOf(address(this));
+
+        hook.addLiquidity(_deposit(1e12, 1e12));
+
+        uint256 minted = hook.balanceOf(address(this)) - sharesBefore;
+        uint256 paid0 = before0 - IERC20(Currency.unwrap(currency0)).balanceOf(address(this));
+        uint256 paid1 = before1 - IERC20(Currency.unwrap(currency1)).balanceOf(address(this));
+        assertGt(minted, 0, "the deposit minted shares");
+        assertGe(paid0 * supply, minted * r0, "paid less currency0 than the shares are worth");
+        assertGe(paid1 * supply, minted * r1, "paid less currency1 than the shares are worth");
+    }
+
+    function test_aDepositIntoAPoolThatSoldOutOfCurrency0DoesNotDiluteTheProvidersAlreadyIn() public {
+        // Buying out every unit of currency0 is a legitimate trade: the ladder quotes until a side runs out. The next
+        // deposit must then join the reserve that is left in proportion, not be treated as the pool's first deposit
+        // and handed shares by the geometric mean of what it supplied, which takes value from everyone already in.
+        _sellOutOfCurrency0();
+        (uint256 r0, uint256 r1) = hook.reserves();
+        assertEq(r0, 0, "the pool holds no currency0");
+        uint256 supply = hook.totalSupply();
+
+        address joiner = address(0xB0B);
+        deal(Currency.unwrap(currency0), joiner, 10e18);
+        deal(Currency.unwrap(currency1), joiner, 10e18);
+        vm.startPrank(joiner);
+        IERC20(Currency.unwrap(currency0)).approve(address(hook), type(uint256).max);
+        IERC20(Currency.unwrap(currency1)).approve(address(hook), type(uint256).max);
+        hook.addLiquidity(_deposit(10e18, 10e18));
+        vm.stopPrank();
+
+        (uint256 n0, uint256 n1) = hook.reserves();
+        uint256 nSupply = hook.totalSupply();
+        assertGe(n1 * supply, r1 * nSupply, "currency1 per share fell: the deposit diluted the providers already in");
+        assertGe(n0 * supply, r0 * nSupply, "currency0 per share fell");
+    }
+
+    function test_aPoolThatSoldOutOfCurrency0StillBuysItBack() public {
+        // With no currency0 left the ask side has nothing to sell, but the bid side still has currency1 to pay with.
+        // The README promises the pool stops only when it runs out of the currency being bought, so selling currency0
+        // into it must still fill, at the bid for an empty inventory.
+        _sellOutOfCurrency0();
+        uint256 quoted = hook.quote(true, true, 1e17);
+        assertEq(quoted, (1e17 * hook.bidAtX96(0)) / Q96, "a sale prices at the bid for the inventory it lands on");
+        BalanceDelta delta = swap(poolKey, true, -1e17, ZERO_BYTES);
+        assertEq(uint256(uint128(delta.amount1())), quoted, "and the swap pays exactly that");
+        vm.expectRevert(GridLadderHook.InsufficientReserves.selector);
+        hook.quote(false, false, 1e18);
+    }
+
+    function _sellOutOfCurrency0() private {
+        (uint256 r0,) = hook.reserves();
+        swap(poolKey, false, int256(r0), ZERO_BYTES);
+    }
+
+    function _deposit(uint256 amount0, uint256 amount1)
+        private
+        view
+        returns (BaseCustomAccounting.AddLiquidityParams memory)
+    {
+        return BaseCustomAccounting.AddLiquidityParams({
+            amount0Desired: amount0,
+            amount1Desired: amount1,
+            amount0Min: 0,
+            amount1Min: 0,
+            deadline: block.timestamp + 1,
+            tickLower: 0,
+            tickUpper: 0,
+            userInputSalt: bytes32(0)
+        });
+    }
+
     function test_theKeyFeeIsNeverCharged() public {
         // The pool key above carries fee 0, so build the same pool with a 1% key fee and see the quote unchanged.
         uint256 quoted = hook.quote(true, true, 1e18);
