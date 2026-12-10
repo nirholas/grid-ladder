@@ -30,31 +30,50 @@ import {GridLadderHook} from "src/hooks/GridLadderHook.sol";
  * Salt mining is a view loop that never reaches the chain, but it does consume script gas; some chains need
  * `--gas-limit 30000000000` or it fails with `EvmError: OutOfGas` inside the miner.
  *
- * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`). Re-running is safe: a hook already
+ * Requires `PRIVATE_KEY` in the environment (or `--account` / `--ledger`), and the ladders and share token in
+ * `BID_BASE_X96`, `BID_STEP_X96`, `BID_FLOOR_X96`, `BID_BAND_SIZE`, `ASK_BASE_X96`, `ASK_STEP_X96`, `ASK_FLOOR_X96`,
+ * `ASK_BAND_SIZE`, `SHARE_NAME` and `SHARE_SYMBOL` (see `.env.example`). Re-running is safe: a hook already
  * deployed at its mined address is reported and skipped rather than redeployed.
  */
 contract DeployGridLadder is Script {
     uint160 internal constant FLAGS = uint160(Hooks.BEFORE_INITIALIZE_FLAG | Hooks.BEFORE_ADD_LIQUIDITY_FLAG | Hooks.BEFORE_REMOVE_LIQUIDITY_FLAG | Hooks.BEFORE_SWAP_FLAG | Hooks.BEFORE_SWAP_RETURNS_DELTA_FLAG);
 
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    tuple public _bid;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    tuple public _ask;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public shareName;
-
-    /// @notice Set before deploying: this is part of what the pool is, and it cannot change afterwards.
-    string public shareSymbol;
-
+    /**
+     * @notice The ladders and share token the hook is deployed with, read from the environment.
+     * @dev They are constructor arguments, so they are part of what the pool is and cannot change afterwards. Prices
+     * are Q96 (price times 2**96, in currency1 per currency0 in raw token units) and `*_BAND_SIZE` is in raw units of
+     * currency0. See `.env.example` for a worked set.
+     */
+    function termsFromEnv()
+        public
+        view
+        returns (GridLadderHook.Ladder memory bid, GridLadderHook.Ladder memory ask, string memory shareName, string memory shareSymbol)
+    {
+        bid = GridLadderHook.Ladder({
+            baseX96: vm.envUint("BID_BASE_X96"),
+            stepX96: vm.envUint("BID_STEP_X96"),
+            floorX96: vm.envUint("BID_FLOOR_X96"),
+            bandSize: vm.envUint("BID_BAND_SIZE")
+        });
+        ask = GridLadderHook.Ladder({
+            baseX96: vm.envUint("ASK_BASE_X96"),
+            stepX96: vm.envUint("ASK_STEP_X96"),
+            floorX96: vm.envUint("ASK_FLOOR_X96"),
+            bandSize: vm.envUint("ASK_BAND_SIZE")
+        });
+        shareName = vm.envString("SHARE_NAME");
+        shareSymbol = vm.envString("SHARE_SYMBOL");
+    }
 
     function run() external {
         IPoolManager manager = Chains.poolManager(block.chainid);
         require(address(manager) != address(0), "no Uniswap v4 PoolManager known for this chain");
 
+        (GridLadderHook.Ladder memory bid, GridLadderHook.Ladder memory ask, string memory shareName, string memory shareSymbol) =
+            termsFromEnv();
+
         bytes memory creationCode = type(GridLadderHook).creationCode;
-        bytes memory constructorArgs = abi.encode(manager, _bid, _ask, shareName, shareSymbol);
+        bytes memory constructorArgs = abi.encode(manager, bid, ask, shareName, shareSymbol);
 
         (address predicted, bytes32 salt) =
             HookMiner.find(Chains.CREATE2_DEPLOYER, FLAGS, creationCode, constructorArgs);
@@ -69,7 +88,7 @@ contract DeployGridLadder is Script {
         }
 
         vm.startBroadcast();
-        GridLadderHook hook = new GridLadderHook{salt: salt}(manager, _bid, _ask, shareName, shareSymbol);
+        GridLadderHook hook = new GridLadderHook{salt: salt}(manager, bid, ask, shareName, shareSymbol);
         vm.stopBroadcast();
 
         require(address(hook) == predicted, "mined address did not match the deployment");
