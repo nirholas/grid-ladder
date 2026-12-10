@@ -18,6 +18,19 @@ This hook needs `0x2a88` in those bits, from claiming:
 export PRIVATE_KEY=0x...
 export RPC_URL=https://mainnet.base.org
 
+# The constructor arguments (see .env.example for a worked set). Prices are Q96 (price * 2**96, raw
+# units of currency1 per currency0); band sizes are raw units of currency0.
+export BID_BASE_X96=78435880889121693513921069056
+export BID_STEP_X96=79228162514264339242811392
+export BID_FLOOR_X96=39614081257132168796771975168
+export BID_BAND_SIZE=1000000000000000000
+export ASK_BASE_X96=80020444139406981673166831616
+export ASK_STEP_X96=79228162514264339242811392
+export ASK_FLOOR_X96=43575489382845389194886381568
+export ASK_BAND_SIZE=1000000000000000000
+export SHARE_NAME="Ladder LP"
+export SHARE_SYMBOL=LADDER-LP
+
 # Dry run. Mines the salt, prints the address, sends nothing.
 forge script script/Deploy.s.sol --rpc-url $RPC_URL
 

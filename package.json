@@ -2,7 +2,7 @@
   "name": "grid-ladder",
   "version": "1.0.0",
   "private": true,
-  "description": "A pool that quotes a bid and an ask, like a market maker, instead of one price both ways.",
+  "description": "GridLadder is a Uniswap v4 hook that gives a pool a bid and an ask instead of one price: two stepped price ladders read from the hook's currency0 inventory, with the spread kept as the providers' revenue. Ladders and share token fixed at deployment; one hook, one pool; no owner. Unaudited.",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -12,15 +12,17 @@
   "keywords": [
     "uniswap",
     "uniswap-v4",
+    "uniswap-v4-hooks",
     "uniswap-hooks",
-    "defi",
     "amm",
-    "solidity",
-    "curve",
     "custom-curve",
     "market-making",
-    "spread",
-    "inventory"
+    "bid-ask-spread",
+    "inventory",
+    "liquidity-provider",
+    "solidity",
+    "foundry",
+    "defi"
   ],
   "scripts": {
     "build": "node web/build.mjs",
