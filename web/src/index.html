@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>GridLadder: A pool that quotes a bid and an ask, like a market maker, instead of one price both ways</title>
-<meta name="description" content="A pool that quotes a bid and an ask, like a market maker, instead of one price both ways.">
+<title>GridLadder: a Uniswap v4 hook that quotes a bid and an ask</title>
+<meta name="description" content="A Uniswap v4 hook that gives a pool two stepped price ladders, a bid and an ask, read from its currency0 inventory. The spread stays in the reserves. Ladders fixed at deployment, no owner, one pool per hook. Unaudited.">
 <link rel="canonical" href="https://grid-ladder.pages.dev/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="theme-color" content="#07080b">
@@ -12,20 +12,20 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="GridLadder">
 <meta property="og:title" content="GridLadder">
-<meta property="og:description" content="A pool that quotes a bid and an ask, like a market maker, instead of one price both ways.">
+<meta property="og:description" content="A Uniswap v4 hook that gives a pool two stepped price ladders, a bid and an ask, read from its currency0 inventory. The spread stays in the reserves. Ladders fixed at deployment, no owner, one pool per hook. Unaudited.">
 <meta property="og:url" content="https://grid-ladder.pages.dev/">
 <meta property="og:image" content="https://grid-ladder.pages.dev/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="GridLadder">
-<meta name="twitter:description" content="A pool that quotes a bid and an ask, like a market maker, instead of one price both ways.">
+<meta name="twitter:description" content="A Uniswap v4 hook that gives a pool two stepped price ladders, a bid and an ask, read from its currency0 inventory. The spread stays in the reserves. Ladders fixed at deployment, no owner, one pool per hook. Unaudited.">
 <meta name="twitter:image" content="https://grid-ladder.pages.dev/og.png">
 
 <link rel="stylesheet" href="/assets/site.css">
 <link rel="alternate" type="text/plain" title="For language models" href="/llms.txt">
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"}}</script>
-<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"GridLadder","description":"A pool that quotes a bid and an ask, like a market maker, instead of one price both ways.","url":"https://grid-ladder.pages.dev","codeRepository":"https://github.com/nirholas/grid-ladder","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"curve, custom-curve, market-making, spread, inventory","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"GridLadder","description":"A Uniswap v4 hook that gives a pool two stepped price ladders, a bid and an ask, read from its currency0 inventory. The spread stays in the reserves. Ladders fixed at deployment, no owner, one pool per hook. Unaudited.","url":"https://grid-ladder.pages.dev","codeRepository":"https://github.com/nirholas/grid-ladder","programmingLanguage":"Solidity","runtimePlatform":"Ethereum Virtual Machine","license":"https://www.apache.org/licenses/LICENSE-2.0","keywords":"curve, custom-curve, market-making, spread, inventory","isPartOf":{"@type":"WebSite","name":"HookForge","url":"https://hookforge.pages.dev"}}</script>
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -72,30 +72,59 @@
 
   <section class="shell">
     <h2 id="how">How it works</h2>
-      <p>Every AMM curve has a single price at any moment, and both sides of the market trade against it. That is the defining simplification of the design, and it means a pool cannot express the one thing a quoting desk exists to express: I will buy at this, and sell at that, and the gap between them is what I am paid. The gap is not the same thing as a fee.</p>
-      <p>A fee is symmetric and proportional; a spread is a position. A desk that is long and wants to get flat quotes a keen bid and a wide ask, and it does that by moving the two sides independently. An AMM with a fee cannot say that at all: raising the fee makes it less willing to trade in both directions equally, which is exactly not what the desk wanted.</p>
-      <p>This pool holds two ladders. The bid ladder is what it pays for currency0, the ask ladder is what it charges, and each has its own base price, its own increment and its own band width. Set them symmetrically and it behaves like an ordinary stepped pool with a spread.</p>
-      <p>Set them apart and the pool leans: keen on one side, wide on the other, which is a resting position rather than a fee schedule. Both ladders step with inventory, so the pool also becomes less willing to keep going the way it is already leaning, which is the same self-correction any inventory-aware desk applies. The spread is the providers' revenue and it never leaves the reserves, so there is no separate fee parameter: a swap that crosses the spread simply hands the pool more than the mid, and the shares are a claim on reserves that grew.</p>
-      <p>Setting `askBaseX96` equal to `bidBaseX96` makes the pool free to trade and is allowed, because refusing it would be an opinion rather than a safety property.</p>
+      <p>An AMM curve has one price at any moment and both sides of the market trade against it, so a pool cannot say what a quoting desk says: I buy at this and sell at that, and the gap is my pay. A fee is not that gap. A fee is symmetric and proportional, so raising it makes the pool equally unwilling to trade both ways. A spread can be moved on one side only.</p>
+      <p>GridLadder holds two ladders, each with its own <code>baseX96</code>, <code>stepX96</code>, <code>floorX96</code> and <code>bandSize</code>. A ladder's price is <code>baseX96 - floor(reserve0 / bandSize) * stepX96</code>, never below <code>floorX96</code>, where <code>reserve0</code> is the hook's reserve of currency0. The division rounds down on purpose, so a ladder is a staircase. Selling currency0 into the pool fills against the bid, buying it fills against the ask, and a swap is quoted by walking the ladder band by band (at most 256 bands per swap).</p>
+      <p>When someone sells currency0 to the pool its inventory rises and both ladders step down; when someone buys they step up. Set the ladders symmetrically and the pool is a stepped pool with a spread. Set them apart, a keen bid and a wide ask, and it leans to buy rather than sell. Selling a unit and buying it straight back uses the same inventory point on both legs and costs the spread, which stays in the reserves.</p>
+      <p>The hook replaces the swap in <code>beforeSwap</code>, so the pool key's own fee field is never charged. There are no ticks: providers deposit both tokens through the hook and receive an ERC-20 share token. One hook serves exactly one pool.</p>
+      <p>The constructor refuses a book that crosses. Comparing the two base prices and the two floors is not enough, because an ask that steps faster than the bid can start above it, finish above it and fall below it in between, so the constructor walks the ask ladder's band edges, where the gap is smallest, and reverts with <code>CrossedBook()</code> at the first one below the bid. An ask ladder with more than 4096 bands to its floor is refused with <code>LadderTooFine()</code>.</p>
 
     <div class="callout callout--prior"><h3>Prior art</h3><p>Bancor's Carbon quotes independent, asymmetric bid and ask curves and is the direct ancestor of this idea, off v4 and as per-user strategies rather than a pool. Uniswap v4's own range orders express one side at a time. A single fungible v4 pool that quotes two independent inventory-stepped ladders, so providers share one book with a real spread, is the contribution here.</p></div>
-    <div class="callout callout--warn"><h3>Where it does not help</h3><p>Two ladders mean the pool is not a conservative curve: there is no single invariant a swap preserves, so the usual arbitrage-free reasoning about constant-function market makers does not apply, and a badly configured spread can be crossed for a loss. The bands are also fixed at deployment, so a pool whose asset leaves the configured range stops quoting on that side. It is a market maker's tool and it wants a market maker's attention.</p></div>
+    <div class="callout callout--warn"><h3>Where it does not help</h3><p>Two ladders mean the pool is not a conservative curve: there is no single invariant a swap preserves, so the usual arbitrage-free reasoning about constant-function market makers does not apply, and a spread set too thin is a loss to whoever trades against it. The bands are also fixed at deployment, so a pool whose inventory leaves the configured range keeps quoting its floor (or base) price on that side until its reserves run out. It is a market maker's tool and it wants a market maker's attention.</p></div>
 
     <h2 id="using">Using it</h2>
     <p>
-      Uniswap v4 removed <code>hookData</code> from <code>initialize</code>, so per-pool parameters arrive out of band.
-      Fix them for a pool key whose pool does not exist yet, then initialize. Nobody can change them afterwards,
-      including you.
+      The two ladders and the share token are constructor arguments, fixed for the life of the hook. Deploy one hook per
+      pool, initialize the pool with the hook's address in the key, then seed it through the hook
+      (<code>addLiquidity</code>, <code>removeLiquidity</code>), not the <code>PoolManager</code>.
     </p>
-    <pre><code>poolManager.initialize(key, startingSqrtPriceX96);</code></pre>
-    
+    <pre><code>uint256 Q96 = 1 &lt;&lt; 96;
+
+// Bid 0.99 stepping down 0.001 per 1e18 of currency0 held, to a floor of 0.50.
+GridLadderHook.Ladder memory bid = GridLadderHook.Ladder({
+    baseX96: (Q96 * 99) / 100, stepX96: Q96 / 1_000, floorX96: Q96 / 2, bandSize: 1e18
+});
+// Ask 1.01 stepping the same, to a floor of 0.55.
+GridLadderHook.Ladder memory ask = GridLadderHook.Ladder({
+    baseX96: (Q96 * 101) / 100, stepX96: Q96 / 1_000, floorX96: (Q96 * 55) / 100, bandSize: 1e18
+});
+
+GridLadderHook hook = new GridLadderHook{salt: salt}(poolManager, bid, ask, "Grid LP", "GRID-LP");
+
+poolManager.initialize(key, startingSqrtPriceX96); // key.hooks = IHooks(address(hook))
+
+uint256 bidNow = hook.currentBidX96();
+uint256 askNow = hook.currentAskX96();</code></pre>
 
     <h3>Parameters</h3>
-    <p>This hook takes no per-pool configuration.</p>
+    <p>Each of <code>bid</code> and <code>ask</code> is a <code>Ladder</code> with four fields.</p>
+    <table>
+      <thead><tr><th>Field</th><th>Unit</th><th>Limits</th></tr></thead>
+      <tbody>
+        <tr><td><code>baseX96</code></td><td>Price at the top of the ladder: currency1 per currency0 times 2^96, in raw units</td><td>Non-zero and at least <code>floorX96</code>, else <code>InvalidLadder()</code></td></tr>
+        <tr><td><code>stepX96</code></td><td>How far the price falls per band</td><td>Any. <code>0</code> makes the ladder flat at its base</td></tr>
+        <tr><td><code>floorX96</code></td><td>The price the ladder bottoms out at</td><td>Non-zero and at most <code>baseX96</code>, else <code>InvalidLadder()</code></td></tr>
+        <tr><td><code>bandSize</code></td><td>Width of one band, in raw units of currency0</td><td>Non-zero, else <code>InvalidLadder()</code></td></tr>
+      </tbody>
+    </table>
+    <p>
+      Across the two ladders the ask must be at or above the bid at every inventory (<code>CrossedBook()</code>), and the
+      ask may have at most 4096 bands from base to floor (<code>LadderTooFine()</code>). Both ladders read the hook's
+      absolute currency0 reserve, so the opening deposit decides where on the ladder the pool starts and a later deposit
+      lowers both quotes. The <code>sqrtPriceX96</code> passed to <code>initialize</code> is not read by the pool.
+    </p>
 
     <h3>From TypeScript</h3>
-    <pre><code>npm i @hookforge/sdk
-
+    <pre><code>// @hookforge/sdk is not on npm yet: build it from a clone of the HookForge repository
 import {getHook, hookAddress, poolKeyFor} from "@hookforge/sdk";
 
 const hook = getHook("grid-ladder");
@@ -163,8 +192,8 @@ forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify</code><
     <div class="callout callout--warn">
       <h3>Status</h3>
       <p>
-        <strong>Unaudited.</strong> Built to an audited shape, on OpenZeppelin's audited hook bases, and tested against
-        a real <code>PoolManager</code>. No third party has reviewed it. Read "where it does not help" above before
+        <strong>Unaudited.</strong> It extends OpenZeppelin's <code>BaseCustomCurve</code> hook base and is tested against
+        a real <code>PoolManager</code> (23 Foundry tests). No third party has reviewed it. Read "where it does not help" above before
         putting money behind it. Not affiliated with Uniswap Labs.
       </p>
     </div>
